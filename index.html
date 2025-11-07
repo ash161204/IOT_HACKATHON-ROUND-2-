@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IoT Farm Valve Control Dashboard</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; background-color: #f4f4f9; color: #333; }
+        .container { max-width: 1300px; margin: auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); display: flex; gap: 30px;}
+        .main-panel { flex: 0 0 350px; }
+        .data-panel { flex: 1; }
+        
+        h1 { color: #007bff; border-bottom: 2px solid #007bff; padding-bottom: 10px; }
+        h2 { border-bottom: 1px solid #ddd; padding-bottom: 5px; margin-top: 20px; }
+        
+        .status-box { background-color: #e9ecef; padding: 15px; border-radius: 5px; margin-top: 20px; }
+        .metrics-box { background-color: #f7fff5; padding: 15px; border: 1px solid #c9e6c9; border-radius: 5px; margin-top: 15px; }
+        .chart-box { background-color: #fff; padding: 15px; border: 1px solid #ccc; border-radius: 5px; margin-top: 20px; }
+        
+        .success { color: #28a745; font-weight: bold; }
+        .error { color: #dc3545; font-weight: bold; }
+        .info { margin-top: 10px; }
+
+        /* --- Grid Styles --- */
+        .map-container { 
+            padding: 15px; 
+            border: 1px solid #ccc; 
+            border-radius: 8px;
+            background-color: #fff;
+        }
+        .valve-grid {
+            display: grid;
+            grid-template-columns: repeat(10, 1fr); 
+            transform: scaleY(-1); 
+            width: 100%;
+            aspect-ratio: 1 / 1; 
+            border: 2px solid #333;
+        }
+        .valve-button {
+            transform: scaleY(-1); 
+            border: 1px solid #bbb;
+            background-color: #e0f7fa; 
+            cursor: pointer;
+            font-size: 0.7em;
+            color: #444;
+            transition: background-color 0.1s;
+        }
+        .valve-button.on {
+            background-color: #ff5252; 
+            color: white;
+            font-weight: bold;
+        }
+        .valve-button:hover {
+            opacity: 0.8;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="main-panel">
+            <h1>🌱 Farm Control Panel</h1>
+            <p><strong>Moisture Threshold:</strong> <span class="info" id="currentThresholdDisplay">{{ status.threshold }}%</span></p>
+
+            <div style="margin-top: 15px; padding-bottom: 10px; border-bottom: 1px solid #f0f0f0;">
+                <h3>Set System Threshold</h3>
+                <div style="display: flex; gap: 10px; align-items: center;">
+                    <input type="number" id="thresholdInput" min="0" max="100" value="{{ status.threshold }}" style="width: 70px; padding: 5px; border: 1px solid #ccc; border-radius: 4px;">
+                    <button onclick="setNewThreshold()" style="padding: 6px 12px; background-color: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer;">Set & Recalculate</button>
+                </div>
+                <div id="thresholdFeedback" style="color: green; margin-top: 5px; font-size: 0.9em;"></div>
+            </div>
+            
+            <div class="status-box">
+                <h2>Scheduler Status</h2>
+                <p><strong>Last Run:</strong> {{ status.timestamp }}</p>
+                
+                <p class="info" style="margin-bottom: 5px;">
+                    <strong>Sensor Status:</strong> 
+                    <span id="sensorWarningDisplay">
+                    {% if status.sensor_warning %}
+                        <span class="error">🚨 OFFLINE/ERROR</span>
+                    {% else %}
+                        <span class="success">✅ Online (25/25 Readings)</span>
+                    {% endif %}
+                    </span>
+                </p>
+
+                <p class="info">
+                    <strong>Message:</strong> 
+                    <span class="{% if status.sensor_warning or 'ERROR' in status.message %}error{% else %}success{% endif %}">
+                        {{ status.message }}
+                    </span>
+                </p>
+                <p class="info">
+                    <strong>Auto Recommendation:</strong> 
+                    <span class="success">{{ status.open_valves_count }} / 100 ON</span>
+                </p>
+                <p style="margin-top: 10px; font-size: 0.8em;">
+                    <em>The scheduler runs every 10 seconds.</em>
+                </p>
+            </div>
+            
+            <div class="metrics-box">
+                <h2>💧 Water Metrics (Cumulative)</h2>
+                <p><strong>Total Consumed:</strong> 
+                    <span style="font-weight: bold; color: #007bff;">{{ "{:,.0f}".format(status.consumed_liters) }} L</span>
+                </p>
+                <p><strong>Water Saved (Auto-Control):</strong> 
+                    <span style="font-weight: bold; color: #28a745;">{{ "{:,.0f}".format(status.saved_liters) }} L</span>
+                </p>
+                <p style="font-size: 0.75em; color: #888; margin-top: 8px;">
+                    (Estimate based on 0.5 L/s/valve)
+                </p>
+            </div>
+            
+            <p style="margin-top: 30px;">
+                <a href="/status">View raw Scheduler Status JSON</a>
+            </p>
+        </div>
+
+        <div class="data-panel">
+            <div class="chart-box">
+                <h2>Moisture Distribution Analytics</h2>
+                <img id="moistureChart" 
+                     src="/api/moisture_chart.png?cachebuster={{ status.timestamp }}" 
+                     alt="Moisture Distribution Histogram" 
+                     style="width: 100%; height: auto; border: 1px solid #eee; border-radius: 4px;"/>
+            </div>
+
+            <div class="map-container" style="margin-top: 30px;">
+                <h2>Manual Valve Control (10x10 Grid)</h2>
+                <div class="legend">
+                    Key: <span style="background-color: #ff5252; color: white; padding: 1px 4px;">🔴 ON (DRY)</span> | 
+                    <span style="background-color: #e0f7fa; color: #444; padding: 1px 4px; border: 1px solid #bbb;">🔵 OFF (SAFE)</span>
+                    | Last Data Sync: <span id="lastReadTime">Loading...</span>
+                </div>
+                <div class="valve-grid" id="valveGrid">
+                </div>
+                <div style="margin-top: 10px; font-size: 0.8em; color: #555;">
+                    * Grid runs from Valve #1 (bottom-left) to Valve #100 (top-right).
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const VALVE_GRID = document.getElementById('valveGrid');
+        const TOTAL_VALVES = 100;
+        const LAST_READ_TIME_ELEMENT = document.getElementById('lastReadTime');
+        const THRESHOLD_DISPLAY = document.getElementById('currentThresholdDisplay');
+        const CHART_IMG_ELEMENT = document.getElementById('moistureChart');
+        const MAP_DATA_API_URL = '/api/valve_map_data';
+
+        // --- 1. Generate the 10x10 Grid ---
+        function generateGrid() {
+            for (let i = 1; i <= TOTAL_VALVES; i++) {
+                const button = document.createElement('button');
+                button.className = 'valve-button';
+                const valveKey = `V${String(i).padStart(3, '0')}`;
+                button.id = valveKey; 
+                button.textContent = i;
+                button.setAttribute('data-valve-num', i);
+                button.addEventListener('click', handleToggle);
+                VALVE_GRID.appendChild(button);
+            }
+        }
+
+        // --- 2. Fetch Status from the Flask API and Sync Grid ---
+        async function fetchAndSyncStatus() {
+            try {
+                const response = await fetch(MAP_DATA_API_URL);
+                if (!response.ok) {
+                    throw new Error(`API error! status: ${response.status}`);
+                }
+                const data = await response.json();
+                
+                if (data && data.control_grid) {
+                    const firstKey = Object.keys(data.control_grid)[0];
+                    if (firstKey) {
+                        const currentThreshold = data.control_grid[firstKey].threshold_percent;
+                        THRESHOLD_DISPLAY.textContent = `${currentThreshold}%`;
+                        document.getElementById('thresholdInput').value = currentThreshold; 
+                    }
+                    
+                    for (const key in data.control_grid) {
+                        const valveData = data.control_grid[key];
+                        const button = document.getElementById(key);
+                        
+                        if (button) {
+                            if (valveData.status === 1) {
+                                button.classList.add('on');
+                            } else {
+                                button.classList.remove('on');
+                            }
+                            
+                            const statusText = valveData.status === 1 ? 'ON (DRY)' : 'OFF (SAFE)';
+                            button.title = `${key}: ${valveData.moisture_percent.toFixed(2)}% | Raw: ${valveData.moisture_raw.toFixed(0)} | Status: ${statusText}`;
+                        }
+                    }
+                    
+                    if (data.last_updated) {
+                            const time = new Date(data.last_updated).toLocaleTimeString();
+                            LAST_READ_TIME_ELEMENT.textContent = `Data synced at ${time}`;
+                    }
+                    
+                    // Force chart image refresh using cachebuster
+                    CHART_IMG_ELEMENT.src = `/api/moisture_chart.png?cachebuster=${new Date().getTime()}`;
+                }
+
+            } catch (error) {
+                console.error("Error fetching valve status from Flask API:", error);
+                LAST_READ_TIME_ELEMENT.textContent = "Error loading data.";
+            }
+        }
+
+        // --- 3. Handle Manual Toggle and Update Firebase via Flask ---
+        async function handleToggle(event) {
+            const button = event.target;
+            const valveNum = button.getAttribute('data-valve-num');
+            const isCurrentlyOn = button.classList.contains('on');
+            const newStatus = isCurrentlyOn ? 0 : 1; 
+
+            button.classList.toggle('on');
+            button.disabled = true; 
+
+            try {
+                const response = await fetch(`/api/toggle_valve/${valveNum}/${newStatus}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+
+                if (!response.ok) {
+                    throw new Error("Server communication failed.");
+                }
+
+            } catch (error) {
+                button.classList.toggle('on');
+                alert(`Error communicating with Flask server for V${valveNum}.`);
+            } finally {
+                button.disabled = false;
+                fetchAndSyncStatus(); 
+            }
+        }
+        
+        // --- 4. Dynamic Threshold Logic (Called by button click) ---
+        async function setNewThreshold() {
+            const inputElement = document.getElementById('thresholdInput');
+            const feedbackElement = document.getElementById('thresholdFeedback');
+            const newThreshold = parseInt(inputElement.value);
+
+            if (isNaN(newThreshold) || newThreshold < 0 || newThreshold > 100) {
+                feedbackElement.textContent = "Invalid value (0-100).";
+                feedbackElement.style.color = 'red';
+                return;
+            }
+            
+            feedbackElement.textContent = "Updating system and recalculating map...";
+            feedbackElement.style.color = 'orange';
+
+            try {
+                const response = await fetch(`/api/update_threshold/${newThreshold}`, { method: 'POST' });
+                const result = await response.json();
+
+                if (result.success) {
+                    feedbackElement.textContent = `Threshold set to ${result.new_threshold}%. Map updating immediately.`;
+                    feedbackElement.style.color = 'green';
+                    
+                    // The scheduler is forced to run by the API, so we fetch status after a short delay
+                    setTimeout(fetchAndSyncStatus, 1000); 
+
+                } else {
+                    feedbackElement.textContent = result.message;
+                    feedbackElement.style.color = 'red';
+                }
+            } catch (error) {
+                feedbackElement.textContent = "Error setting threshold. Check server connection.";
+                feedbackElement.style.color = 'red';
+            }
+        }
+        
+        window.setNewThreshold = setNewThreshold; 
+
+        // Initialize on page load
+        document.addEventListener('DOMContentLoaded', () => {
+            generateGrid();
+            fetchAndSyncStatus(); 
+            // Refresh map data every 10 seconds to sync with scheduler
+            setInterval(fetchAndSyncStatus, 10000); 
+        });
+
+    </script>
+</body>
+</html>
